@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Salidas Tranque Talabre</title>
+<style>
+  body { font-family: Arial, sans-serif; margin: 0; background: #f2f4f7; color: #222; }
+  header { background: #1f4e79; color: #fff; padding: 14px; font-size: 18px; font-weight: bold; text-align: center; }
+  .tabs { display: flex; }
+  .tabs button { flex: 1; padding: 14px; font-size: 16px; border: 0; background: #dde3ea; }
+  .tabs button.on { background: #fff; font-weight: bold; border-bottom: 3px solid #1f4e79; }
+  form, .panel { background: #fff; padding: 16px; }
+  label { display: block; margin-top: 14px; font-weight: bold; font-size: 15px; }
+  input, textarea, select { width: 100%; box-sizing: border-box; padding: 12px; font-size: 16px; margin-top: 6px; border: 1px solid #bbb; border-radius: 6px; }
+  textarea { min-height: 80px; }
+  .enviar { width: 100%; margin-top: 20px; padding: 16px; font-size: 18px; background: #1f4e79; color: #fff; border: 0; border-radius: 8px; }
+  .enviar:disabled { background: #888; }
+  .msg { margin: 14px 0; padding: 12px; border-radius: 6px; display: none; }
+  .ok { background: #d8f0dc; display: block; }
+  .err { background: #f8d7da; display: block; }
+  .hidden { display: none; }
+  img.prev { max-width: 100%; max-height: 160px; margin-top: 6px; }
+</style>
+</head>
+<body>
+<header>Salidas Tranque Talabre</header>
+<div class="tabs">
+  <button id="tS" class="on" onclick="tab('S')">Salida</button>
+  <button id="tL" onclick="tab('L')">Llegada</button>
+</div>
+
+<form id="fS" onsubmit="enviarSalida(event)">
+  <label>Nombre</label><input name="conductor" required>
+  <label>Celular</label><input name="celular" type="tel" required placeholder="9 1234 5678">
+  <label>Patente del equipo</label><input name="patente" required style="text-transform:uppercase">
+  <label>Destino</label><input name="destino" required>
+  <label>Motivo de la salida</label><textarea name="motivo" required></textarea>
+  <label>Kilometraje de salida</label><input name="kmSalida" type="number" inputmode="numeric" required>
+  <label>Foto del odómetro</label><input name="fotoOdometro" type="file" accept="image/*" capture="environment" required onchange="prev(this)"><img class="prev">
+  <label>Foto del combustible</label><input name="fotoCombustible" type="file" accept="image/*" capture="environment" required onchange="prev(this)"><img class="prev">
+  <button class="enviar" type="submit">Registrar salida</button>
+  <div class="msg" id="mS"></div>
+</form>
+
+<div id="fL" class="panel hidden">
+  <label>Tu celular</label><input id="celL" type="tel" placeholder="9 1234 5678">
+  <button class="enviar" type="button" onclick="buscar()">Buscar mi salida</button>
+  <div class="msg" id="mB"></div>
+  <form id="fL2" class="hidden" onsubmit="enviarLlegada(event)" style="padding:0">
+    <label>Salida</label><select id="selL" name="salidaId"></select>
+    <label>Kilometraje de llegada</label><input name="kmLlegada" type="number" inputmode="numeric" required>
+    <label>Foto del odómetro</label><input name="fotoOdometro" type="file" accept="image/*" capture="environment" required onchange="prev(this)"><img class="prev">
+    <label>Foto del combustible</label><input name="fotoCombustible" type="file" accept="image/*" capture="environment" required onchange="prev(this)"><img class="prev">
+    <label>Observaciones (cómo resultó la tarea)</label><textarea name="observaciones"></textarea>
+    <button class="enviar" type="submit">Registrar llegada</button>
+  </form>
+  <div class="msg" id="mL"></div>
+</div>
+
+<script>
+  const API = "https://script.google.com/macros/s/AKfycbz41s2aHNVAJALMT0-HOLX0GYbyYU5BZWdq1823DEI7cu3swrFi9Kq-aeu0QNJt5Xx3Ag/exec";
+  // Envia los datos a la planilla (no requiere cuenta de Google)
+  function llamar(accion, datos) {
+    return fetch(API, { method: 'POST', body: JSON.stringify({ accion, datos }), headers: { 'Content-Type': 'text/plain;charset=utf-8' }, credentials: 'omit', redirect: 'follow' })
+      .then(r => r.json())
+      .then(r => { if (!r.ok) throw new Error(r.error); return r.data; })
+      .catch(err => { throw new Error(err.message && err.message !== 'Failed to fetch' ? err.message : 'Sin conexión. Intenta de nuevo.'); });
+  }
+  // Recordar nombre y celular en el teléfono
+  const fS = document.getElementById('fS');
+  fS.conductor.value = localStorage.getItem('conductor') || '';
+  fS.celular.value = localStorage.getItem('celular') || '';
+  document.getElementById('celL').value = localStorage.getItem('celular') || '';
+
+  function tab(t) {
+    document.getElementById('fS').classList.toggle('hidden', t !== 'S');
+    document.getElementById('fL').classList.toggle('hidden', t !== 'L');
+    document.getElementById('tS').classList.toggle('on', t === 'S');
+    document.getElementById('tL').classList.toggle('on', t === 'L');
+  }
+  function msg(id, txt, ok) { const m = document.getElementById(id); m.textContent = txt; m.className = 'msg ' + (ok ? 'ok' : 'err'); }
+  function prev(inp) { const img = inp.nextElementSibling; if (inp.files[0]) img.src = URL.createObjectURL(inp.files[0]); }
+
+  // Achica la foto para que suba rápido
+  function comprimir(file) {
+    return new Promise((res, rej) => {
+      const img = new Image();
+      img.onload = () => {
+        const max = 1280, k = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = img.width * k; c.height = img.height * k;
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        res(c.toDataURL('image/jpeg', 0.75));
+      };
+      img.onerror = rej;
+      img.src = URL.createObjectURL(file);
+    });
+  }
+
+  async function enviarSalida(e) {
+    e.preventDefault();
+    const f = e.target, b = f.querySelector('button');
+    b.disabled = true; b.textContent = 'Enviando...';
+    try {
+      const d = {
+        conductor: f.conductor.value, celular: f.celular.value, patente: f.patente.value,
+        destino: f.destino.value, motivo: f.motivo.value, kmSalida: f.kmSalida.value,
+        fotoOdometro: await comprimir(f.fotoOdometro.files[0]),
+        fotoCombustible: await comprimir(f.fotoCombustible.files[0])
+      };
+      localStorage.setItem('conductor', d.conductor); localStorage.setItem('celular', d.celular);
+      llamar('salida', d)
+        .then(() => {
+          msg('mS', 'Salida registrada. Al volver, usa la pestaña Llegada.', true);
+          ['patente','destino','motivo','kmSalida','fotoOdometro','fotoCombustible'].forEach(n => f[n].value = '');
+          f.querySelectorAll('img.prev').forEach(i => i.removeAttribute('src'));
+          b.disabled = false; b.textContent = 'Registrar salida';
+        })
+        .catch(err => { msg('mS', err.message, false); b.disabled = false; b.textContent = 'Registrar salida'; });
+    } catch (err) { msg('mS', 'No se pudo leer la foto.', false); b.disabled = false; b.textContent = 'Registrar salida'; }
+  }
+
+  function buscar() {
+    const cel = document.getElementById('celL').value;
+    llamar('abiertas', { celular: cel }).then(lista => {
+      const sel = document.getElementById('selL');
+      sel.innerHTML = '';
+      if (!lista.length) { msg('mB', 'No tienes salidas abiertas con ese celular.', false); document.getElementById('fL2').classList.add('hidden'); return; }
+      lista.forEach(s => { const o = document.createElement('option'); o.value = s.id; o.textContent = s.salida + ' · ' + s.patente + ' · ' + s.destino + ' (km ' + s.kmSalida + ')'; sel.appendChild(o); });
+      document.getElementById('mB').className = 'msg';
+      document.getElementById('fL2').classList.remove('hidden');
+    }).catch(err => msg('mB', err.message, false));
+  }
+
+  async function enviarLlegada(e) {
+    e.preventDefault();
+    const f = e.target, b = f.querySelector('button');
+    b.disabled = true; b.textContent = 'Enviando...';
+    try {
+      const d = {
+        id: f.salidaId.value, celular: document.getElementById('celL').value, kmLlegada: f.kmLlegada.value,
+        observaciones: f.observaciones.value,
+        fotoOdometro: await comprimir(f.fotoOdometro.files[0]),
+        fotoCombustible: await comprimir(f.fotoCombustible.files[0])
+      };
+      llamar('llegada', d)
+        .then(() => { msg('mL', 'Llegada registrada. ¡Gracias!', true); f.reset(); f.classList.add('hidden'); b.disabled = false; b.textContent = 'Registrar llegada'; })
+        .catch(err => { msg('mL', err.message, false); b.disabled = false; b.textContent = 'Registrar llegada'; });
+    } catch (err) { msg('mL', 'No se pudo leer la foto.', false); b.disabled = false; b.textContent = 'Registrar llegada'; }
+  }
+</script>
+</body>
+</html>
